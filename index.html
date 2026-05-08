@@ -3,9 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>聽障籃球教練即時看板</title>
+    <title>聽障籃球教練即時看板-穩定版</title>
     <style>
-        /* 核心設計：黑底黃字高對比 */
         body {
             background-color: #000000;
             color: #FFFF00;
@@ -19,56 +18,72 @@
 
         /* 控制區域 */
         #controls {
-            padding: 20px;
+            padding: 15px;
             background-color: #1a1a1a;
             border-bottom: 2px solid #FFFF00;
             display: flex;
             flex-wrap: wrap;
             align-items: center;
-            gap: 20px;
+            gap: 15px;
+            z-index: 10;
         }
 
         .btn {
             background-color: #FFFF00;
             color: #000;
             border: none;
-            padding: 10px 20px;
+            padding: 8px 16px;
             font-size: 18px;
             font-weight: bold;
             cursor: pointer;
             border-radius: 5px;
         }
 
-        .btn:active {
-            background-color: #CCCC00;
+        /* 狀態指示燈 */
+        #status-indicator {
+            width: 15px;
+            height: 15px;
+            border-radius: 50%;
+            background-color: #555;
+            display: inline-block;
         }
+        .active-mic { background-color: #00ff00 !important; box-shadow: 0 0 10px #00ff00; }
 
-        .slider-group {
-            display: flex;
-            align-items: center;
-            gap: 10px;
-        }
-
-        /* 內容顯示區 */
+        /* 內容顯示區：修正捲動邏輯 */
         #display-area {
             flex: 1;
             padding: 20px;
             overflow-y: auto;
-            word-wrap: break-word;
-            line-height: 1.5;
+            scroll-behavior: smooth; /* 平滑捲動 */
+            display: flex;
+            flex-direction: column;
         }
 
-        /* 每一句獨立一行的樣式 */
+        #history-container {
+            display: flex;
+            flex-direction: column;
+        }
+
         .sentence {
-            margin-bottom: 0.5em;
-            border-left: 4px solid #FFFF00;
+            margin-bottom: 0.8em;
+            border-left: 6px solid #FFFF00;
             padding-left: 15px;
             animation: fadeIn 0.3s;
         }
 
+        /* 即時辨識文字區：永遠在最下方 */
+        #interim-text {
+            color: #AAAA00;
+            font-style: italic;
+            min-height: 1.5em;
+            margin-top: 10px;
+            border-left: 6px solid #555;
+            padding-left: 15px;
+        }
+
         @keyframes fadeIn {
-            from { opacity: 0; transform: translateX(-10px); }
-            to { opacity: 1; transform: translateX(0); }
+            from { opacity: 0; }
+            to { opacity: 1; }
         }
     </style>
 </head>
@@ -76,100 +91,122 @@
 
     <div id="controls">
         <button id="start-btn" class="btn">開始收音</button>
-        <button id="clear-btn" class="btn" style="background-color: #ff4444; color: white;">清空文字</button>
+        <button id="clear-btn" class="btn" style="background-color: #ff4444; color: white;">清空</button>
         
-        <div class="slider-group">
-            <label for="font-size">字體大小：</label>
-            <input type="range" id="font-size" min="24" max="120" value="48">
-            <span id="size-value">48px</span>
+        <div style="display: flex; align-items: center; gap: 8px;">
+            <div id="status-indicator"></div>
+            <span id="status-text">停止</span>
+        </div>
+
+        <div style="margin-left: auto; display: flex; align-items: center; gap: 10px;">
+            <label>大小：</label>
+            <input type="range" id="font-size" min="24" max="150" value="60">
         </div>
     </div>
 
     <div id="display-area">
-        <div id="interim-text" style="color: #AAAA00; font-style: italic;">(等待教練指令...)</div>
+        <div id="history-container">
+            <!-- 舊的對話會顯示在這裡 -->
+        </div>
+        <!-- 正在說話的文字永遠在最下面 -->
+        <div id="interim-text">等待收音中...</div>
     </div>
 
     <script>
-        // 檢查瀏覽器支援
         const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-        if (!SpeechRecognition) {
-            alert("您的瀏覽器不支援語音辨識，請使用 Chrome 瀏覽器。");
-        }
-
         const recognition = new SpeechRecognition();
+        
         const startBtn = document.getElementById('start-btn');
         const clearBtn = document.getElementById('clear-btn');
         const displayArea = document.getElementById('display-area');
+        const historyContainer = document.getElementById('history-container');
         const interimText = document.getElementById('interim-text');
         const fontSizeSlider = document.getElementById('font-size');
-        const sizeValue = document.getElementById('size-value');
+        const statusIndicator = document.getElementById('status-indicator');
+        const statusText = document.getElementById('status-text');
 
-        // 設定語音辨識參數
+        let isManuallyStopped = true; // 紀錄是否為人為關閉
+
         recognition.lang = 'zh-TW';
-        recognition.continuous = true; // 持續辨識
-        recognition.interimResults = true; // 顯示中間辨識結果
+        recognition.continuous = true;
+        recognition.interimResults = true;
 
-        let isListening = false;
-
-        // 切換開關
+        // 啟動/停止
         startBtn.onclick = () => {
-            if (!isListening) {
-                recognition.start();
+            if (isManuallyStopped) {
+                isManuallyStopped = false;
+                try {
+                    recognition.start();
+                } catch (e) {
+                    console.log("辨識已在運行中");
+                }
             } else {
+                isManuallyStopped = true;
                 recognition.stop();
             }
         };
 
         recognition.onstart = () => {
-            isListening = true;
             startBtn.innerText = "停止收音";
-            startBtn.style.backgroundColor = "#ffcc00";
+            statusIndicator.className = "active-mic";
+            statusText.innerText = "收音中";
+            interimText.innerText = "請說話...";
         };
 
         recognition.onend = () => {
-            isListening = false;
-            startBtn.innerText = "開始收音";
-            startBtn.style.backgroundColor = "#FFFF00";
+            // 重要：修正當機感！
+            // 如果不是教練手動點擊「停止」，就讓它自動重啟
+            if (!isManuallyStopped) {
+                console.log("偵測到非預期中斷，自動重新啟動...");
+                recognition.start();
+            } else {
+                startBtn.innerText = "開始收音";
+                statusIndicator.className = "";
+                statusText.innerText = "停止";
+            }
         };
 
-        // 處理辨識結果
         recognition.onresult = (event) => {
-            let finalTranscript = '';
             let interimTranscript = '';
 
             for (let i = event.resultIndex; i < event.results.length; ++i) {
+                const transcript = event.results[i][0].transcript;
                 if (event.results[i].isFinal) {
-                    // 當一句話結束時，創建一個新的 div 區塊換行顯示
+                    // 完成一句話，加入歷史紀錄
                     const sentenceDiv = document.createElement('div');
                     sentenceDiv.className = 'sentence';
-                    sentenceDiv.innerText = event.results[i][0].transcript;
-                    displayArea.insertBefore(sentenceDiv, interimText);
-                    
-                    // 自動滾動到底部
-                    displayArea.scrollTop = displayArea.scrollHeight;
+                    sentenceDiv.innerText = transcript;
+                    historyContainer.appendChild(sentenceDiv);
+                    interimTranscript = ''; // 清空中間暫存
                 } else {
-                    interimTranscript += event.results[i][0].transcript;
+                    interimTranscript += transcript;
                 }
             }
-            // 顯示當前正在辨識中的字
+            
             interimText.innerText = interimTranscript;
+            
+            // 修正捲動邏輯：確保最新文字在底部
+            scrollToBottom();
         };
 
-        // 字體大小控制
+        function scrollToBottom() {
+            // 讓顯示區域捲動到最下方
+            displayArea.scrollTop = displayArea.scrollHeight;
+        }
+
+        // 字體大小
         fontSizeSlider.oninput = () => {
             const size = fontSizeSlider.value + 'px';
             displayArea.style.fontSize = size;
-            sizeValue.innerText = size;
         };
 
-        // 清空畫面
+        // 清空
         clearBtn.onclick = () => {
-            const sentences = document.querySelectorAll('.sentence');
-            sentences.forEach(s => s.remove());
-            interimText.innerText = "(等待教練指令...)";
+            historyContainer.innerHTML = '';
+            interimText.innerText = "已清空，請重新說話...";
         };
 
-        // 預設字體初始化
+        // 初始化字體
         displayArea.style.fontSize = fontSizeSlider.value + 'px';
     </script>
 </body>
